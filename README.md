@@ -4,6 +4,18 @@ A native Rust Windows app with encrypted direct file sharing, persistent downloa
 
 ## Run
 
+Download the Windows x64 executable from [GitHub Releases](https://github.com/CH1STY/LanTransfer/releases/latest). Each release includes `SHA256SUMS.txt`; run `Get-FileHash .\LANTransfer.exe -Algorithm SHA256` in PowerShell and compare the full hash before running it. The executable has an embedded multi-size Windows icon and version information.
+
+## App updates
+
+The app checks GitHub for a newer **stable release** every time it opens. Beta/prerelease and draft releases are excluded. Click **Check for updates** in the bottom bar to check manually. A newer version opens a dialog with release notes and **Update and restart**; choose **Later** to keep working.
+
+Pause active downloads and stop sharing before updating. The updater saves your session, downloads `LANTransfer.exe` over HTTPS, verifies its exact size and GitHub's SHA-256 asset digest, then starts a hidden Windows helper. The helper waits for the app to close, verifies the hash again, keeps a backup while replacing the executable, and restarts the app. An installation failure preserves/restores the original executable and displays an error. Saved links, preferences, and paused downloads remain in their existing locations. Run the app from a writable folder; protected locations may require moving it before updating. No administrator elevation is requested.
+
+If GitHub is unavailable, rate limited, or the release has no verified Windows asset, the app stays usable and displays the check error. Only version tags in `vMAJOR.MINOR.PATCH` format are accepted. Releases must include an asset named `LANTransfer.exe` with a SHA-256 digest; `SHA256SUMS.txt` is also published for manual verification. Hashes provide integrity verification; the Windows executable is not Authenticode-signed.
+
+## Launch and transfer
+
 Double-click **Start-LAN-Transfer.bat** or **dist/rust/LANTransfer.exe**. Give the same Rust executable to the other person. The built executable needs no Python or Rust installation. Old Python connection codes are incompatible with this version.
 
 1. Sender: add files/folders on **Share**. The app checks the public IP using HTTPS IP check services (ipify, with AWS checkip as fallback).

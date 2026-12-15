@@ -2,6 +2,7 @@
 use eframe::egui;
 mod theme;
 use lan_transfer::core::*;
+use lan_transfer::updater;
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -73,6 +74,8 @@ fn progress_fraction(done: u64, total: u64, complete: bool) -> f32 {
 }
 
 enum Event {
+    UpdateChecked(Result<Option<updater::Release>, String>),
+    UpdateDownloaded(Result<updater::Download, String>),
     Status(String),
     Shared(Share),
     ShareError(String),
@@ -90,6 +93,12 @@ enum Event {
     Finished(Result<(), String>),
 }
 struct App {
+    update_checking: bool,
+    update_installing: bool,
+    update_status: String,
+    update_release: Option<updater::Release>,
+    update_dialog: bool,
+    update_close: bool,
     settings: Settings,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -127,6 +136,7 @@ impl App {
         settings.appearance.apply(&cc.egui_ctx);
         let mut app = Self::from_settings(settings);
         app.check_ip();
+        app.check_updates();
         app
     }
     fn from_settings(mut settings: Settings) -> Self {
@@ -154,6 +164,12 @@ impl App {
         };
         let (tx, rx) = mpsc::channel();
         Self {
+            update_checking: false,
+            update_installing: false,
+            update_status: String::new(),
+            update_release: None,
+            update_dialog: false,
+            update_close: false,
             settings,
             tx,
             rx,
@@ -210,6 +226,93 @@ impl App {
         thread::spawn(move || {
             let _ = tx.send(Event::Public(public_ip().map_err(|e| e.to_string())));
         });
+    }
+    fn check_updates(&mut self) {
+        if self.update_checking || self.update_installing {
+            return;
+        }
+        self.update_checking = true;
+        self.update_status = "Checking GitHub for stable releases…".into();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Event::UpdateChecked(
+                updater::check().map_err(|e| format!("{e:#}")),
+            ));
+        });
+    }
+    fn can_update(&self) -> bool {
+        !self.downloading && !self.preparing && !self.connecting && self.share.is_none()
+    }
+    fn start_update(&mut self) {
+        if !self.can_update() || self.update_installing {
+            return;
+        }
+        let Some(release) = self.update_release.clone() else {
+            return;
+        };
+        if !self.persist() {
+            self.update_status =
+                "Could not save your session. Resolve the save error before updating.".into();
+            return;
+        }
+        self.update_installing = true;
+        self.update_status = "Downloading and verifying the Windows update…".into();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Event::UpdateDownloaded(
+                updater::download(&release).map_err(|e| format!("{e:#}")),
+            ));
+        });
+    }
+    fn update_ui(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("updates").show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.small(format!("LAN Transfer {}", updater::VERSION));
+                if ui
+                    .add_enabled(
+                        !self.update_checking && !self.update_installing,
+                        egui::Button::new("Check for updates"),
+                    )
+                    .clicked()
+                {
+                    self.check_updates();
+                }
+                if self.update_release.is_some() && ui.button("Update available…").clicked() {
+                    self.update_dialog = true;
+                }
+                ui.small(&self.update_status);
+            });
+        });
+        if self.update_dialog {
+            let modal = egui::Modal::new("app-update".into()).show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 64.0).min(460.0));
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                ui.heading("A new stable release is available");
+                if let Some(release) = &self.update_release {
+                    ui.label(format!("Version {} → {}", updater::VERSION, release.tag_name));
+                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                        ui.add(egui::Label::new(release.body.as_deref().unwrap_or("A new Windows release is ready.")).wrap());
+                    });
+                }
+                ui.add_space(8.0);
+                ui.label("The download will be SHA-256 verified, then the app will update and restart. Your saved session is kept.");
+                if !self.can_update() { ui.colored_label(GOLD, "Pause your download and stop sharing before updating."); }
+                ui.add(egui::Label::new(&self.update_status).wrap());
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(self.can_update() && !self.update_installing, egui::Button::new("Update and restart")).clicked() {
+                        self.start_update();
+                    }
+                    if !self.update_installing && ui.button("Later").clicked() { self.update_dialog = false; }
+                    if self.update_installing { ui.spinner(); }
+                });
+            });
+            if modal.should_close() && !self.update_installing {
+                self.update_dialog = false;
+            }
+        }
+        if self.update_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
     fn start_share(&mut self, recheck: bool) {
         let Ok(port) = self.settings.port.parse::<u16>() else {
@@ -392,6 +495,42 @@ impl App {
     fn events(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                Event::UpdateChecked(result) => {
+                    self.update_checking = false;
+                    match result {
+                        Ok(Some(release)) => {
+                            self.update_status =
+                                format!("Stable release {} is available.", release.tag_name);
+                            self.update_release = Some(release);
+                            self.update_dialog = true;
+                        }
+                        Ok(None) => {
+                            self.update_status = "You are up to date with stable releases.".into();
+                            self.update_release = None;
+                        }
+                        Err(error) => self.update_status = format!("Update check failed: {error}"),
+                    }
+                }
+                Event::UpdateDownloaded(result) => {
+                    self.update_installing = false;
+                    match result {
+                        Ok(download) => {
+                            if !self.can_update() || !self.persist() {
+                                self.update_status = "Session changed while downloading. Stop transfers and retry the update.".into();
+                                let _ = std::fs::remove_dir_all(&download.directory);
+                            } else {
+                                match updater::install(&download) {
+                                    Ok(()) => self.update_close = true,
+                                    Err(error) => {
+                                        self.update_status =
+                                            format!("Could not install update: {error:#}")
+                                    }
+                                }
+                            }
+                        }
+                        Err(error) => self.update_status = format!("Update failed: {error}"),
+                    }
+                }
                 Event::Status(s) => self.share_status = s,
                 Event::Shared(s) => {
                     self.preparing = false;
@@ -1225,6 +1364,7 @@ fn progress_bar(ui: &mut egui::Ui, done: u64, total: u64, complete: bool) {
 impl App {
     fn render(&mut self, ctx: &egui::Context) {
         self.events();
+        self.update_ui(ctx);
         let colors = theme::Palette::new(ctx.theme() == egui::Theme::Dark);
         let compact_sidebar = ctx.content_rect().width() < 960.0;
         ctx.request_repaint_after(Duration::from_millis(100));
@@ -1430,6 +1570,11 @@ fn main() -> eframe::Result {
         "LAN Transfer",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_icon(egui::IconData {
+                    rgba: include_bytes!("../assets/icon.rgba").to_vec(),
+                    width: 256,
+                    height: 256,
+                })
                 .with_inner_size([1280.0, 850.0])
                 .with_min_inner_size([640.0, 480.0]),
             ..Default::default()
@@ -1441,6 +1586,70 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod ui_tests {
     use super::*;
+    #[test]
+    fn stable_update_event_opens_dialog_and_busy_transfers_block_restart() {
+        let release: updater::Release = serde_json::from_value(serde_json::json!({
+            "tag_name": "v2.1.0", "body": "New stable Windows release.",
+            "draft": false, "prerelease": false, "assets": []
+        }))
+        .unwrap();
+        let mut app = App::from_settings(Settings::default());
+        app.update_checking = true;
+        app.tx
+            .send(Event::UpdateChecked(Ok(Some(release))))
+            .unwrap();
+        app.events();
+        assert!(app.update_dialog);
+        assert!(!app.update_checking);
+        assert!(app.can_update());
+        app.downloading = true;
+        assert!(!app.can_update());
+        app.downloading = false;
+        app.preparing = true;
+        assert!(!app.can_update());
+        app.preparing = false;
+        app.connecting = true;
+        assert!(!app.can_update());
+        for dark in [false, true] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            ctx.set_theme(if dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
+            for size in [egui::vec2(640.0, 480.0), egui::vec2(1280.0, 850.0)] {
+                let mut bounds = egui::Rect::NOTHING;
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.render(ctx);
+                        bounds = ctx.used_rect();
+                    },
+                );
+                assert!(!output.shapes.is_empty());
+                assert!(
+                    bounds.right() <= size.x + 1.0,
+                    "Update dialog exceeds {size:?}: {:?}",
+                    bounds
+                );
+                assert!(
+                    bounds.bottom() <= size.y + 1.0,
+                    "Update dialog exceeds {size:?}: {:?}",
+                    bounds
+                );
+            }
+        }
+        app.tx
+            .send(Event::UpdateChecked(Err("offline".into())))
+            .unwrap();
+        app.events();
+        assert!(app.update_status.contains("offline"));
+        assert!(!app.update_close);
+    }
     #[test]
     fn old_settings_follow_system_and_overrides_survive_reload() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
