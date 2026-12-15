@@ -7,6 +7,7 @@ import hashlib
 import json
 import pathlib
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 import tomllib
@@ -29,7 +30,7 @@ def main():
     assert git("rev-list", "-n", "1", TAG) == commit, "Release tag must match HEAD"
     assert not git("status", "--porcelain"), "Commit all changes before releasing"
     assert git("ls-remote", "origin", f"refs/tags/{TAG}").split()[0] == commit
-    exe = ROOT / "dist/rust/LANTransfer.exe"
+    exe = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist/rust/LANTransfer.exe"
     icon = ROOT / "assets/LANTransfer.ico"
     files = [exe, icon]
     hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
@@ -55,10 +56,12 @@ def main():
 
     releases = request(f"{API}/releases")
     assert not any(r["tag_name"] == TAG for r in releases), "Release already exists; refusing to overwrite"
-    notes = f"""First stable Windows release of LAN Transfer.
+    notes = f"""LAN Transfer {VERSION} — sidebar update controls.
 
 - Encrypted direct file sharing with pause/resume and SHA-256 file verification.
-- Stable-release update checks on startup and a **Check for updates** button.
+- **Check for updates** now lives in the left sidebar below the connection/privacy information.
+- Removed the bottom update bar. Update status and **Update and restart** stay together in the sidebar.
+- Compact windows retain an update icon with a tooltip; startup checks still run automatically.
 - **Update and restart** downloads, verifies, replaces and restarts the app.
 - New multi-size Windows icon embedded in the executable and app window.
 

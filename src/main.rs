@@ -264,25 +264,81 @@ impl App {
             ));
         });
     }
-    fn update_ui(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("updates").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.small(format!("LAN Transfer {}", updater::VERSION));
-                if ui
-                    .add_enabled(
-                        !self.update_checking && !self.update_installing,
-                        egui::Button::new("Check for updates"),
+    fn update_sidebar_ui(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let available = self.update_release.is_some();
+        let busy = self.update_checking || self.update_installing;
+        let label = if self.update_installing {
+            "Updating…"
+        } else if self.update_checking {
+            "Checking…"
+        } else if available {
+            "Update and restart"
+        } else {
+            "Check for updates"
+        };
+        if !compact {
+            theme::muted(ui, "APP UPDATES");
+            ui.add_space(4.0);
+        }
+        let clicked = ui
+            .add_enabled_ui(!busy, |ui| {
+                if compact {
+                    theme::nav(ui, label, Icon::Receive, available).clicked()
+                } else {
+                    let colors = theme::palette(ui);
+                    ui.add_sized(
+                        [ui.available_width(), 40.0],
+                        egui::Button::new(egui::RichText::new(label).size(12.0).color(
+                            if available {
+                                egui::Color32::WHITE
+                            } else {
+                                colors.ink
+                            },
+                        ))
+                        .fill(if available {
+                            colors.primary
+                        } else {
+                            colors.canvas
+                        })
+                        .stroke(egui::Stroke::new(1.0_f32, colors.line))
+                        .corner_radius(9),
                     )
+                    .on_hover_text(&self.update_status)
                     .clicked()
-                {
-                    self.check_updates();
                 }
-                if self.update_release.is_some() && ui.button("Update available…").clicked() {
-                    self.update_dialog = true;
-                }
-                ui.small(&self.update_status);
-            });
-        });
+            })
+            .inner;
+        if clicked {
+            if available {
+                self.update_dialog = true;
+            } else {
+                self.check_updates();
+            }
+        }
+        if !compact && !self.update_status.is_empty() {
+            let status = if self.update_installing {
+                "Downloading & verifying…".into()
+            } else if self.update_checking {
+                "Checking stable releases…".into()
+            } else if let Some(release) = &self.update_release {
+                format!("{} available", release.tag_name)
+            } else if self.update_status.starts_with("You are up to date") {
+                "You're up to date".into()
+            } else {
+                "Check failed. Try again.".into()
+            };
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(status)
+                        .size(11.0)
+                        .color(theme::palette(ui).muted),
+                )
+                .wrap(),
+            )
+            .on_hover_text(&self.update_status);
+        }
+    }
+    fn update_ui(&mut self, ctx: &egui::Context) {
         if self.update_dialog {
             let modal = egui::Modal::new("app-update".into()).show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 64.0).min(460.0));
@@ -1417,6 +1473,10 @@ impl App {
                         theme::icon(ui, Icon::Shield, 17.0, colors.muted);
                         theme::muted(ui, "Encrypted with HTTPS");
                     });
+                }
+                ui.add_space(24.0);
+                self.update_sidebar_ui(ui, compact_sidebar);
+                if !compact_sidebar && ui.available_height() > 220.0 {
                     ui.add_space((ui.available_height() - 190.0).max(0.0));
                     egui::Frame::new()
                         .fill(colors.canvas)
@@ -1428,7 +1488,7 @@ impl App {
                             theme::muted(ui, "Your progress is saved in your download folder.");
                         });
                     ui.add_space(12.0);
-                    theme::muted(ui, "LAN Transfer  /  Rust v2");
+                    theme::muted(ui, format!("LAN Transfer  /  v{}", updater::VERSION));
                 }
             });
         egui::TopBottomPanel::top("topbar")

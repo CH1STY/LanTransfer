@@ -1,4 +1,4 @@
-param([switch]$Test, [switch]$Check)
+param([switch]$Test, [switch]$Check, [string]$OutputDirectory = "$PSScriptRoot/dist/rust")
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $cargoArgs = @()
@@ -18,7 +18,7 @@ else { $cargoArgs += @('build', '--locked', '--release') }
 & cargo @cargoArgs
 if ($LASTEXITCODE -ne 0) { throw "Rust build/check failed ($LASTEXITCODE)." }
 if (!$Test -and !$Check) {
-    New-Item -ItemType Directory -Force "$PSScriptRoot/dist/rust" | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot/target/release/lan-transfer.exe" -Destination "$PSScriptRoot/dist/rust/LANTransfer.exe" -Force
-    Write-Host 'Ready: dist/rust/LANTransfer.exe'
+    New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
+    Copy-Item -LiteralPath "$PSScriptRoot/target/release/lan-transfer.exe" -Destination (Join-Path $OutputDirectory 'LANTransfer.exe') -Force
+    Write-Host "Ready: $OutputDirectory/LANTransfer.exe"
 }

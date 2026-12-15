@@ -8,7 +8,7 @@ Download the Windows x64 executable from [GitHub Releases](https://github.com/CH
 
 ## App updates
 
-The app checks GitHub for a newer **stable release** every time it opens. Beta/prerelease and draft releases are excluded. Click **Check for updates** in the bottom bar to check manually. A newer version opens a dialog with release notes and **Update and restart**; choose **Later** to keep working.
+The app checks GitHub for a newer **stable release** every time it opens. Beta/prerelease and draft releases are excluded. Click **Check for updates** under **APP UPDATES** in the left sidebar to check manually. Update status appears below the button; when an update is available, the button changes to **Update and restart**. Compact windows show an update icon with a tooltip. A newer version opens a dialog with release notes and **Update and restart**; choose **Later** to keep working.
 
 Pause active downloads and stop sharing before updating. The updater saves your session, downloads `LANTransfer.exe` over HTTPS, verifies its exact size and GitHub's SHA-256 asset digest, then starts a hidden Windows helper. The helper waits for the app to close, verifies the hash again, keeps a backup while replacing the executable, and restarts the app. An installation failure preserves/restores the original executable and displays an error. Saved links, preferences, and paused downloads remain in their existing locations. Run the app from a writable folder; protected locations may require moving it before updating. No administrator elevation is requested.
 
