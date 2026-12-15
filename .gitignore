@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.build-venv/
+build/
+dist/
+*.spec
+/target/
+/.toolchain/
+/diagnostics/rust-state/
+/diagnostics/progress-fixture/
+/diagnostics/progress-downloads/
